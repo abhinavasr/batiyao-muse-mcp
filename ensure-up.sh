@@ -1,9 +1,9 @@
 #!/bin/sh
 # Watchdog for Dude MCP: ensure server + tunnel are up while recently used.
 # Idempotent. Prints one line: OK / RESTARTED:... / IDLE-STOPPED / STILL DOWN.
-# Idle rule (Abhi, 2026-12-17): if no MCP tool call in the last 15 minutes,
+# Idle rule (the owner, 2026-12-17): if no MCP tool call in the last 15 minutes,
 # stop server + tunnel and print IDLE-STOPPED; the caller then disables the
-# watchdog schedule and inbox hook until Abhi asks to turn it on again.
+# watchdog schedule and inbox hook until the owner asks to turn it on again.
 # Set DUDE_MCP_FORCE_UP=1 to skip the idle check (manual turn-on).
 set -u
 cd "$(dirname "$0")"
