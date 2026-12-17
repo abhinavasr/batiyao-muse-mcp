@@ -12,6 +12,14 @@ Brain modes:
           assistant ("Dude") to answer later; answers land in
           state/answers.json keyed by task_id.
 
+Media tools (generate_image / image_to_image / image_to_video)
+always queue the same way: this process cannot generate media, so a
+Muse worker fulfils the task and answers with an image_id/video_id
+plus a public /media/<file> url. Input pictures are saved under
+state/media/in/; generated files live directly in state/media/ and
+are served without auth, per Batiyao's docs (media links must work
+without signing in; names are unguessable).
+
 trading_status / trip_plan serve the owner's own data, only behind their
 token. Read-only: no orders, no writes to any account, ever. The
 Alpaca account number / id are never included in output.
@@ -19,6 +27,7 @@ Alpaca account number / id are never included in output.
 Stdlib only. Run: ./run.sh  (binds 127.0.0.1:8788 by default)
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -56,6 +65,56 @@ SYSTEM_PROMPT = (
 )
 
 # ---------------------------------------------------------------- tools
+
+# A picture from the phone: base64, or a file object. Types and the
+# size cap are stated here because the phone reads the schema.
+IMAGE_INPUT = {
+    "description": (
+        "The picture: png, jpeg or webp, at most 8 MB. Send it as "
+        "base64, or as a file object with download_url and file_id. "
+        "The kind is read from the file itself, not its name."
+    ),
+    "anyOf": [
+        {"type": "string", "contentEncoding": "base64"},
+        {
+            "type": "object",
+            "properties": {
+                "download_url": {"type": "string"},
+                "file_id": {"type": "string"},
+                "filename": {"type": "string"},
+            },
+        },
+    ],
+}
+
+IMAGE_ID_INPUT = {
+    "type": "string",
+    "description": (
+        "Optional: the image_id of a picture this service made "
+        "earlier, instead of sending the picture itself."
+    ),
+}
+
+
+def _media_output_schema(id_field):
+    return {
+        "type": "object",
+        "properties": {
+            "task_id": {"type": "string"},
+            "status": {
+                "type": "string",
+                "enum": ["queued", "running", "succeeded", "failed"],
+            },
+            "progress": {"type": "number"},
+            "message": {"type": "string"},
+            "eta_seconds": {"type": "number"},
+            "queue_position": {"type": "number"},
+            id_field: {"type": "string"},
+            "url": {"type": "string"},
+        },
+        "required": ["task_id", "status"],
+    }
+
 
 TOOLS = [
     {
@@ -113,6 +172,9 @@ TOOLS = [
                 "eta_seconds": {"type": "number"},
                 "queue_position": {"type": "number"},
                 "answer": {"type": "string"},
+                "image_id": {"type": "string"},
+                "video_id": {"type": "string"},
+                "url": {"type": "string"},
             },
             "required": ["task_id", "status"],
         },
@@ -313,9 +375,96 @@ TOOLS = [
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
     },
+    {
+        "name": "generate_image",
+        "description": (
+            "Make a new picture from words. Returns at once with a "
+            "task_id and no picture yet; poll check_dude_task with "
+            "that task_id until status is succeeded, the image_id "
+            "and url are in that result."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "What the picture should show, in the person's words; a few words is enough.",
+                },
+                "orientation": {
+                    "type": "string",
+                    "enum": ["square", "portrait", "landscape"],
+                    "description": (
+                        "square = as wide as it is tall; portrait = "
+                        "taller than it is wide, like a phone photo; "
+                        "landscape = wider than it is tall, like a "
+                        "TV picture."
+                    ),
+                },
+            },
+            "required": ["prompt"],
+        },
+        "outputSchema": _media_output_schema("image_id"),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False},
+        "eta_seconds": 60,
+    },
+    {
+        "name": "image_to_image",
+        "description": (
+            "Change ONE picture the person sends (png, jpeg or webp) "
+            "into a new picture. Returns at once with a task_id and "
+            "no picture yet; poll check_dude_task with that task_id "
+            "until status is succeeded, the image_id and url are in "
+            "that result."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "What to change in the picture, in the person's words; a few words is enough.",
+                },
+                "image": IMAGE_INPUT,
+                "image_id": IMAGE_ID_INPUT,
+            },
+            "required": ["prompt"],
+        },
+        "outputSchema": _media_output_schema("image_id"),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False},
+        "eta_seconds": 60,
+    },
+    {
+        "name": "image_to_video",
+        "description": (
+            "Animate ONE picture the person sends (png, jpeg or "
+            "webp) into a short video. Returns at once with a "
+            "task_id and no video yet; poll check_dude_task with "
+            "that task_id until status is succeeded, the video_id "
+            "and url are in that result."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "What should move in the picture, in the person's words; a few words is enough.",
+                },
+                "image": IMAGE_INPUT,
+                "image_id": IMAGE_ID_INPUT,
+                "seconds": {
+                    "type": "number",
+                    "description": "Optional video length in seconds; only if the person gave a length.",
+                },
+            },
+            "required": ["prompt"],
+        },
+        "outputSchema": _media_output_schema("video_id"),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False},
+        "eta_seconds": 300,
+    },
 ]
 TOOL_BY_NAME = {t["name"]: t for t in TOOLS}
 BRAIN_TOOLS = {t["name"] for t in TOOLS if "brain_instructions" in t}
+MEDIA_TOOLS = {"generate_image", "image_to_image", "image_to_video"}
 
 
 def public_tool(tool):
@@ -380,8 +529,8 @@ class Inbox:
         self.answers_path = self.dir / "answers.json"
         self.lock = threading.Lock()
 
-    def queue(self, tool, payload):
-        task_id = "task-" + uuid.uuid4().hex[:12]
+    def queue(self, tool, payload, task_id=None):
+        task_id = task_id or "task-" + uuid.uuid4().hex[:12]
         entry = {
             "task_id": task_id,
             "tool": tool,
@@ -411,7 +560,12 @@ class Inbox:
                 return entry
         return None
 
-    def answer_for(self, task_id):
+    def answer_entry(self, task_id):
+        """The full answers.json entry for a task, as a dict or None.
+
+        Plain-text answers are normalised to {"answer": text}; media
+        answers also carry image_id/video_id and url.
+        """
         if not self.answers_path.exists():
             return None
         try:
@@ -423,8 +577,33 @@ class Inbox:
             return None
         value = answers.get(task_id) if isinstance(answers, dict) else None
         if isinstance(value, dict):
-            return value.get("answer")
-        return value
+            return value
+        if isinstance(value, str) and value:
+            return {"answer": value}
+        return None
+
+    def answer_for(self, task_id):
+        entry = self.answer_entry(task_id)
+        return entry.get("answer") if entry else None
+
+    def queue_position(self):
+        """1 + tasks queued ahead of a new one (still unanswered)."""
+        if not self.inbox_path.exists():
+            return 1
+        with self.lock:
+            lines = self.inbox_path.read_text(encoding="utf-8").splitlines()
+        ahead = 0
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not self.answer_entry(entry.get("task_id")):
+                ahead += 1
+        return ahead + 1
 
     def answered_duplicate(self, tool, payload):
         """Most recent answered task with identical tool+input, if any.
@@ -710,6 +889,103 @@ class ToolError(Exception):
     """One plain sentence saying what to change."""
 
 
+# ---------------------------------------------------------------- media
+
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MEDIA_CONTENT_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".mp4": "video/mp4",
+}
+# image_id / media filename: one safe path component, no traversal.
+SAFE_MEDIA_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+
+
+def sniff_image(data):
+    """Extension for png/jpeg/webp bytes by magic number, else None."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def _checked_image(data):
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ToolError(
+            "That picture is over 8 MB; send a smaller one."
+        )
+    ext = sniff_image(data)
+    if ext is None:
+        raise ToolError(
+            "That file is not a png, jpeg or webp picture; "
+            "send the picture itself in one of those kinds."
+        )
+    return data, ext
+
+
+def decode_base64_image(value):
+    text = value.strip()
+    if text.startswith("data:"):
+        text = text.split(",", 1)[-1]
+    text = re.sub(r"\s+", "", text)
+    try:
+        data = base64.b64decode(text, validate=True)
+    except ValueError:
+        raise ToolError(
+            "That picture could not be read; send the picture itself "
+            "as a png, jpeg or webp file."
+        )
+    return _checked_image(data)
+
+
+def fetch_image(url):
+    if urlparse(url).scheme not in ("http", "https"):
+        raise ToolError(
+            "That picture link cannot be opened; send the picture itself."
+        )
+    try:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "dude-mcp/1.0"}
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = resp.read(MAX_IMAGE_BYTES + 1)
+    except Exception:
+        raise ToolError(
+            "That picture could not be downloaded; send the picture itself."
+        )
+    return _checked_image(data)
+
+
+def resolve_image_id(state_dir, image_id):
+    """Path of a picture this service made, from its image_id.
+
+    The id is the file's name (with or without extension) directly
+    under state/media/; anything path-like is refused.
+    """
+    name = str(image_id).strip()
+    media_dir = Path(state_dir) / "media"
+    candidates = []
+    if SAFE_MEDIA_NAME.fullmatch(name) and ".." not in name:
+        candidates.append(media_dir / name)
+        if Path(name).suffix.lower() not in MEDIA_CONTENT_TYPES:
+            candidates += [
+                media_dir / (name + ext)
+                for ext in (".png", ".jpg", ".jpeg", ".webp")
+            ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise ToolError(
+        "No picture with that image_id; send the picture itself, or "
+        "use an image_id from an earlier result."
+    )
+
+
 class Service:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -730,9 +1006,12 @@ class Service:
                 )
         if name in BRAIN_TOOLS:
             return self.brain_tool(tool, args)
+        if name in MEDIA_TOOLS:
+            return self.media_tool(tool, args)
         if name == "check_dude_task":
             return self.check_task(args["task_id"])
         if name == "leave_task_for_dude":
+            position = self.inbox.queue_position()
             task_id = self.inbox.queue(name, {"task": args["task"]})
             message = (
                 "Queued for Dude as %s. Poll check_dude_task with that "
@@ -744,7 +1023,7 @@ class Service:
                 "progress": 0,
                 "message": message,
                 "eta_seconds": 60,
-                "queue_position": 1,
+                "queue_position": position,
             }
             return structured, message
         if name == "trading_status":
@@ -787,6 +1066,7 @@ class Service:
                     tool["result_field"]: answer,
                 }
                 return structured, answer
+            position = self.inbox.queue_position()
             task_id = self.inbox.queue(name, args)
             message = (
                 "Queued for Dude as %s. Poll check_dude_task with that "
@@ -799,7 +1079,7 @@ class Service:
                 "progress": 0,
                 "message": message,
                 "eta_seconds": 60,
-                "queue_position": 1,
+                "queue_position": position,
             }
             return structured, message
         try:
@@ -821,17 +1101,113 @@ class Service:
             structured["to_language"] = args["to_language"]
         return structured, answer
 
+    def media_tool(self, tool, args):
+        """Queue a picture/video job for the Muse worker.
+
+        The inbox entry never carries the picture bytes: an uploaded
+        picture is saved under state/media/in/ and named by path.
+        """
+        name = tool["name"]
+        if name == "generate_image" and args.get("orientation") not in (
+            None,
+            "square",
+            "portrait",
+            "landscape",
+        ):
+            raise ToolError(
+                "Set orientation to square, portrait or landscape, "
+                "or leave it out."
+            )
+        seconds = args.get("seconds")
+        if seconds is not None and (
+            not isinstance(seconds, (int, float))
+            or isinstance(seconds, bool)
+            or seconds <= 0
+        ):
+            raise ToolError(
+                "Set seconds to the video length in seconds, "
+                "or leave it out."
+            )
+        task_id = "task-" + uuid.uuid4().hex[:12]
+        payload = {"prompt": args["prompt"]}
+        if args.get("orientation"):
+            payload["orientation"] = args["orientation"]
+        if seconds is not None:
+            payload["seconds"] = seconds
+        if name != "generate_image":
+            payload.update(self._media_input(task_id, args))
+        position = self.inbox.queue_position()
+        self.inbox.queue(name, payload, task_id=task_id)
+        kind = "video" if name == "image_to_video" else "picture"
+        message = (
+            "Queued for Dude as %s. Poll check_dude_task with that "
+            "task_id until status is succeeded; the %s is in that "
+            "result." % (task_id, kind)
+        )
+        structured = {
+            "task_id": task_id,
+            "status": "queued",
+            "progress": 0,
+            "message": message,
+            "eta_seconds": tool.get("eta_seconds", 60),
+            "queue_position": position,
+        }
+        return structured, message
+
+    def _media_input(self, task_id, args):
+        """Validate/save the input picture; return inbox payload fields."""
+        image = args.get("image")
+        image_id = args.get("image_id")
+        if image is None and not image_id:
+            raise ToolError(
+                "Send the picture itself, or the image_id of a "
+                "picture Dude made earlier."
+            )
+        if image is None:
+            path = resolve_image_id(self.cfg["state_dir"], image_id)
+            return {
+                "image_id": str(image_id),
+                "input_image": "media/" + path.name,
+            }
+        if isinstance(image, str):
+            data, ext = decode_base64_image(image)
+        elif isinstance(image, dict):
+            url = image.get("download_url")
+            if not url:
+                raise ToolError(
+                    "Send the picture itself; a file_id on its own "
+                    "cannot be opened here."
+                )
+            data, ext = fetch_image(str(url))
+        else:
+            raise ToolError(
+                "Send the picture itself as a png, jpeg or webp file."
+            )
+        in_dir = Path(self.cfg["state_dir"]) / "media" / "in"
+        in_dir.mkdir(parents=True, exist_ok=True)
+        filename = task_id + ext
+        (in_dir / filename).write_bytes(data)
+        return {"input_image": "media/in/" + filename}
+
     def check_task(self, task_id):
-        answer = self.inbox.answer_for(task_id)
-        if answer:
+        entry = self.inbox.answer_entry(task_id)
+        if entry:
             structured = {
                 "task_id": task_id,
                 "status": "succeeded",
                 "progress": 100,
                 "message": "Dude answered.",
-                "answer": answer,
             }
-            return structured, answer
+            lines = []
+            if entry.get("answer"):
+                structured["answer"] = entry["answer"]
+                lines.append(str(entry["answer"]))
+            for field in ("image_id", "video_id", "url"):
+                if entry.get(field):
+                    structured[field] = entry[field]
+            if entry.get("url"):
+                lines.append(str(entry["url"]))
+            return structured, "\n".join(lines) or "Dude answered."
         if self.inbox.find(task_id) is not None:
             message = "Dude is working on it; check again in a few seconds."
             structured = {
@@ -840,7 +1216,7 @@ class Service:
                 "progress": 0,
                 "message": message,
                 "eta_seconds": 60,
-                "queue_position": 1,
+                "queue_position": max(1, self.inbox.queue_position() - 1),
             }
             return structured, message
         raise ToolError(
@@ -987,6 +1363,30 @@ def make_handler(cfg, service):
                             {"Cache-Control": "public, max-age=3600"},
                         )
                         return
+                self.send_json(404, {"error": "not found"})
+                return
+            if path.startswith("/media/"):
+                # Generated media, public by design: Batiyao's docs
+                # require media links to work without signing in.
+                # Only plain filenames directly in state/media/.
+                name = unquote(path[len("/media/"):])
+                content_type = MEDIA_CONTENT_TYPES.get(
+                    Path(name).suffix.lower()
+                )
+                media_file = Path(cfg["state_dir"]) / "media" / name
+                if (
+                    content_type
+                    and SAFE_MEDIA_NAME.fullmatch(name)
+                    and ".." not in name
+                    and media_file.is_file()
+                ):
+                    self.send_bytes(
+                        200,
+                        media_file.read_bytes(),
+                        content_type,
+                        {"Cache-Control": "public, max-age=86400"},
+                    )
+                    return
                 self.send_json(404, {"error": "not found"})
                 return
             if path == "/mcp" or path.startswith("/mcp/"):

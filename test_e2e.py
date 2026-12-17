@@ -202,7 +202,7 @@ def run_checks(base, cfg, state):
     # tools/list shape
     _, _, payload, _ = rpc(base, "tools/list")
     tools = payload["result"]["tools"]
-    check("8 tools listed", len(tools) == 8, str([t["name"] for t in tools]))
+    check("11 tools listed", len(tools) == 11, str([t["name"] for t in tools]))
     check(
         "annotations + outputSchema on all tools",
         all(
@@ -321,7 +321,7 @@ def run_checks(base, cfg, state):
         and "application/json" in headers.get("Content-Type", "")
         and bool(headers.get("Cache-Control")),
     )
-    check("8 skills in index", len(index["skills"]) == 8)
+    check("11 skills in index", len(index["skills"]) == 11)
     digests_ok = True
     for entry in index["skills"]:
         s, h, body = http("GET", base + entry["url"])
@@ -332,7 +332,7 @@ def run_checks(base, cfg, state):
 
     # skills/list + resources/read fallback
     _, _, payload, _ = rpc(base, "skills/list")
-    check("skills/list", len(payload["result"]["skills"]) == 8)
+    check("skills/list", len(payload["result"]["skills"]) == 11)
     _, _, payload, _ = rpc(
         base,
         "resources/read",
@@ -342,6 +342,124 @@ def run_checks(base, cfg, state):
         "resources/read skill",
         "ask_dude" in payload["result"]["contents"][0]["text"],
     )
+
+    # media tools queue for the worker (never generate in-process)
+    _, result, _ = call_tool(
+        base, "generate_image", {"prompt": "a lighthouse", "orientation": "portrait"}
+    )
+    gen = result["structuredContent"]
+    check(
+        "generate_image queued with progress/eta",
+        gen["status"] == "queued"
+        and gen["progress"] == 0
+        and gen["eta_seconds"] == 60
+        and gen["queue_position"] >= 1
+        and bool(gen["task_id"])
+        and result["isError"] is False,
+    )
+    _, result, _ = call_tool(
+        base, "generate_image", {"prompt": "a lighthouse", "orientation": "round"}
+    )
+    check("bad orientation isError", result["isError"] is True)
+
+    tiny_png_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+        "Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+    )
+    _, result, _ = call_tool(
+        base,
+        "image_to_image",
+        {"prompt": "make it night", "image": "data:image/png;base64," + tiny_png_b64},
+    )
+    edit = result["structuredContent"]
+    saved = state / "media" / "in" / (edit["task_id"] + ".png")
+    inbox_text = (state / "inbox.jsonl").read_text()
+    check(
+        "image_to_image queues and saves input",
+        edit["status"] == "queued" and saved.is_file() and saved.stat().st_size > 0,
+    )
+    check("inbox entry has no base64 payload", tiny_png_b64 not in inbox_text)
+    check(
+        "inbox entry names input_image path",
+        ("media/in/" + edit["task_id"] + ".png") in inbox_text,
+    )
+
+    _, result, _ = call_tool(
+        base,
+        "image_to_image",
+        {"prompt": "make it night", "image": "aGVsbG8="},  # "hello", not a picture
+    )
+    check(
+        "bad image data plain error",
+        result["isError"] is True
+        and "png, jpeg or webp" in result["content"][0]["text"],
+    )
+    _, result, _ = call_tool(base, "image_to_image", {"prompt": "make it night"})
+    check("missing picture plain error", result["isError"] is True)
+    _, result, _ = call_tool(
+        base,
+        "image_to_video",
+        {"prompt": "wave", "image": {"file_id": "file-123"}},
+    )
+    check("file_id only plain error", result["isError"] is True)
+    _, result, _ = call_tool(
+        base,
+        "image_to_video",
+        {"prompt": "wave", "image_id": "no-such-image"},
+    )
+    check("unknown image_id plain error", result["isError"] is True)
+
+    _, result, _ = call_tool(
+        base,
+        "image_to_video",
+        {"prompt": "the waves move", "image": tiny_png_b64, "seconds": 5},
+    )
+    video = result["structuredContent"]
+    check(
+        "image_to_video queued with longer eta",
+        video["status"] == "queued" and video["eta_seconds"] == 300,
+    )
+
+    # media answer surfaces image_id + url through check_dude_task
+    media_dir = state / "media"
+    media_dir.mkdir(exist_ok=True)
+    (media_dir / "img-test123.png").write_bytes(
+        __import__("base64").b64decode(tiny_png_b64)
+    )
+    (state / "answers.json").write_text(
+        json.dumps(
+            {
+                gen["task_id"]: {
+                    "answer": "Here is your lighthouse.",
+                    "image_id": "img-test123",
+                    "url": base + "/media/img-test123.png",
+                }
+            }
+        )
+    )
+    _, result, _ = call_tool(base, "check_dude_task", {"task_id": gen["task_id"]})
+    done = result["structuredContent"]
+    check(
+        "check returns image_id and url",
+        done["status"] == "succeeded"
+        and done["image_id"] == "img-test123"
+        and done["url"] == base + "/media/img-test123.png"
+        and base + "/media/img-test123.png" in result["content"][0]["text"],
+    )
+
+    # generated media served publicly, unknown names 404
+    status, headers, raw = http("GET", base + "/media/img-test123.png")
+    check(
+        "GET /media serves picture",
+        status == 200
+        and "image/png" in headers.get("Content-Type", "")
+        and bool(headers.get("Cache-Control"))
+        and len(raw) > 0,
+    )
+    status, _, _ = http("GET", base + "/media/nope.png")
+    check("GET /media unknown 404", status == 404)
+    status, _, _ = http("GET", base + "/media/in/" + edit["task_id"] + ".png")
+    check("GET /media subdir 404", status == 404)
 
     # routing
     status, _, _ = http("GET", base + "/mcp")
