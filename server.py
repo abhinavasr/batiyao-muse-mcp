@@ -397,6 +397,31 @@ class Inbox:
             return value.get("answer")
         return value
 
+    def answered_duplicate(self, tool, payload):
+        """Most recent answered task with identical tool+input, if any.
+
+        Batiyao AI doesn't reliably poll check_dude_task, so a repeated
+        identical question should return the stored answer immediately
+        instead of queueing a fresh task the user never sees answered.
+        """
+        if not self.inbox_path.exists():
+            return None
+        with self.lock:
+            lines = self.inbox_path.read_text(encoding="utf-8").splitlines()
+        for line in reversed(lines):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if entry.get("tool") == tool and entry.get("input") == payload:
+                answer = self.answer_for(entry.get("task_id"))
+                if answer:
+                    return entry["task_id"], answer
+        return None
+
 
 # ---------------------------------------------------------------- brain
 
@@ -714,6 +739,15 @@ class Service:
         ):
             raise ToolError("Set length to short or medium, or leave it out.")
         if self.cfg["brain"]["mode"] != "llm":
+            duplicate = self.inbox.answered_duplicate(name, args)
+            if duplicate is not None:
+                task_id, answer = duplicate
+                structured = {
+                    "task_id": task_id,
+                    "status": "done",
+                    tool["result_field"]: answer,
+                }
+                return structured, answer
             task_id = self.inbox.queue(name, args)
             message = (
                 "Queued for Dude as %s. He'll answer later — check with "
