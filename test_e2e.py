@@ -121,10 +121,7 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="dude-mcp-test-"))
     state = tmp / "state"
     state.mkdir()
-    trip_src = BASE / "state" / "trip.json"
-    if not trip_src.exists():
-        trip_src = BASE / "state" / "trip.example.json"
-    shutil.copy(trip_src, state / "trip.json")
+    shutil.copy(BASE / "state" / "trip.json", state / "trip.json")
     stub = tmp / "stub_client.py"
     stub.write_text(STUB_CLIENT)
 
@@ -297,8 +294,8 @@ def run_checks(base, cfg, state):
     )
     _, result, _ = call_tool(base, "check_dude_task", {"task_id": inbox_task})
     check(
-        "inbox check done with answer",
-        result["structuredContent"]["status"] == "done"
+        "inbox check succeeded with answer",
+        result["structuredContent"]["status"] == "succeeded"
         and result["structuredContent"]["answer"] == "Answered by Dude.",
     )
     cfg["brain"]["mode"] = "llm"

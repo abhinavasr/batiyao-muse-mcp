@@ -24,7 +24,10 @@ for pid in os.listdir('/proc'):
         argv = [a.decode(errors='ignore') for a in open(f'/proc/{pid}/cmdline','rb').read().split(b'\0') if a]
     except OSError:
         continue
-    if any(needle in a for a in argv):
+    # exact argv match only: a substring match finds this script itself
+    if needle == "server.py" and argv == ["python3", "server.py"]:
+        sys.exit(0)
+    if needle == "cloudflared" and argv and argv[0].endswith("/cloudflared"):
         sys.exit(0)
 sys.exit(1)
 EOF

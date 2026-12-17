@@ -61,8 +61,9 @@ TOOLS = [
     {
         "name": "ask_dude",
         "description": (
-            "Ask Dude a question and get his answer. Use for questions, "
-            "explanations, advice or help thinking something through."
+            "Ask Dude a question. Returns at once with a task_id and "
+            "no answer yet; poll check_dude_task with that task_id "
+            "until status is succeeded, the answer is in that result."
         ),
         "inputSchema": {
             "type": "object",
@@ -77,8 +78,11 @@ TOOLS = [
             "properties": {
                 "answer": {"type": "string"},
                 "task_id": {"type": "string"},
-                "status": {"type": "string"},
+                "status": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
+                "progress": {"type": "number"},
                 "message": {"type": "string"},
+                "eta_seconds": {"type": "number"},
+                "queue_position": {"type": "number"},
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
@@ -88,8 +92,9 @@ TOOLS = [
     {
         "name": "check_dude_task",
         "description": (
-            "Check on a question or task left for Dude. Returns the "
-            "answer if Dude has replied, or that it is still queued."
+            "Check on a queued question or task for Dude. Returns "
+            "status queued, running, succeeded or failed, with "
+            "progress, a message, and the answer when succeeded."
         ),
         "inputSchema": {
             "type": "object",
@@ -102,7 +107,11 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "string"},
-                "status": {"type": "string", "enum": ["queued", "done"]},
+                "status": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
+                "progress": {"type": "number"},
+                "message": {"type": "string"},
+                "eta_seconds": {"type": "number"},
+                "queue_position": {"type": "number"},
                 "answer": {"type": "string"},
             },
             "required": ["task_id", "status"],
@@ -112,8 +121,10 @@ TOOLS = [
     {
         "name": "draft_batiyao_post",
         "description": (
-            "Draft a Batiyao post from your idea, ready to paste. The "
-            "draft is at most 500 characters with no hashtags."
+            "Draft a Batiyao post from an idea. Returns at once with "
+            "a task_id and no draft yet; poll check_dude_task with "
+            "that task_id until status is succeeded, the post_text "
+            "(at most 500 characters, no hashtags) is in that result."
         ),
         "inputSchema": {
             "type": "object",
@@ -128,8 +139,11 @@ TOOLS = [
             "properties": {
                 "post_text": {"type": "string"},
                 "task_id": {"type": "string"},
-                "status": {"type": "string"},
+                "status": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
+                "progress": {"type": "number"},
                 "message": {"type": "string"},
+                "eta_seconds": {"type": "number"},
+                "queue_position": {"type": "number"},
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
@@ -144,8 +158,10 @@ TOOLS = [
     {
         "name": "summarize_text",
         "description": (
-            "Summarize text you send into a few plain sentences. Use "
-            "for articles, messages or documents pasted as text."
+            "Summarize text into a few plain sentences. Returns at "
+            "once with a task_id and no summary yet; poll "
+            "check_dude_task with that task_id until status is "
+            "succeeded, the summary is in that result."
         ),
         "inputSchema": {
             "type": "object",
@@ -164,8 +180,11 @@ TOOLS = [
             "properties": {
                 "summary": {"type": "string"},
                 "task_id": {"type": "string"},
-                "status": {"type": "string"},
+                "status": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
+                "progress": {"type": "number"},
                 "message": {"type": "string"},
+                "eta_seconds": {"type": "number"},
+                "queue_position": {"type": "number"},
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
@@ -178,8 +197,10 @@ TOOLS = [
     {
         "name": "translate_text",
         "description": (
-            "Translate text between languages. Say which language, or "
-            "Dude detects it and translates into English."
+            "Translate text between languages. Returns at once with "
+            "a task_id and no translation yet; poll check_dude_task "
+            "with that task_id until status is succeeded, the "
+            "translation is in that result."
         ),
         "inputSchema": {
             "type": "object",
@@ -196,8 +217,11 @@ TOOLS = [
                 "from_language": {"type": "string"},
                 "to_language": {"type": "string"},
                 "task_id": {"type": "string"},
-                "status": {"type": "string"},
+                "status": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
+                "progress": {"type": "number"},
                 "message": {"type": "string"},
+                "eta_seconds": {"type": "number"},
+                "queue_position": {"type": "number"},
             },
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
@@ -264,8 +288,9 @@ TOOLS = [
     {
         "name": "leave_task_for_dude",
         "description": (
-            "Leave a task or note for Dude to pick up later. Returns a "
-            "task_id to check on it with check_dude_task."
+            "Leave a task or note for Dude to pick up later. Returns "
+            "at once with a task_id; poll check_dude_task with that "
+            "task_id until status is succeeded."
         ),
         "inputSchema": {
             "type": "object",
@@ -278,7 +303,11 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "task_id": {"type": "string"},
-                "status": {"type": "string"},
+                "status": {"type": "string", "enum": ["queued", "running", "succeeded", "failed"]},
+                "progress": {"type": "number"},
+                "message": {"type": "string"},
+                "eta_seconds": {"type": "number"},
+                "queue_position": {"type": "number"},
             },
             "required": ["task_id", "status"],
         },
@@ -705,11 +734,19 @@ class Service:
             return self.check_task(args["task_id"])
         if name == "leave_task_for_dude":
             task_id = self.inbox.queue(name, {"task": args["task"]})
-            structured = {"task_id": task_id, "status": "queued"}
-            return structured, (
-                "Left for Dude as %s. He'll pick it up later; check on it "
-                "with check_dude_task." % task_id
+            message = (
+                "Queued for Dude as %s. Poll check_dude_task with that "
+                "task_id until status is succeeded." % task_id
             )
+            structured = {
+                "task_id": task_id,
+                "status": "queued",
+                "progress": 0,
+                "message": message,
+                "eta_seconds": 60,
+                "queue_position": 1,
+            }
+            return structured, message
         if name == "trading_status":
             try:
                 return trading_status(self.cfg)
@@ -744,16 +781,27 @@ class Service:
                 task_id, answer = duplicate
                 structured = {
                     "task_id": task_id,
-                    "status": "done",
+                    "status": "succeeded",
+                    "progress": 100,
+                    "message": "Dude answered.",
                     tool["result_field"]: answer,
                 }
                 return structured, answer
             task_id = self.inbox.queue(name, args)
             message = (
-                "Queued for Dude as %s. He'll answer later — check with "
-                "check_dude_task using that task_id." % task_id
+                "Queued for Dude as %s. Poll check_dude_task with that "
+                "task_id until status is succeeded; the answer is in "
+                "that result." % task_id
             )
-            return {"task_id": task_id, "status": "queued", "message": message}, message
+            structured = {
+                "task_id": task_id,
+                "status": "queued",
+                "progress": 0,
+                "message": message,
+                "eta_seconds": 60,
+                "queue_position": 1,
+            }
+            return structured, message
         try:
             answer = run_brain(self.cfg, tool, brain_user_text(name, args))
         except Exception as exc:
@@ -763,7 +811,12 @@ class Service:
             )
         if name == "draft_batiyao_post":
             answer = clean_post_text(answer)
-        structured = {tool["result_field"]: answer}
+        structured = {
+            "status": "succeeded",
+            "progress": 100,
+            "message": "Dude answered.",
+            tool["result_field"]: answer,
+        }
         if name == "translate_text" and args.get("to_language"):
             structured["to_language"] = args["to_language"]
         return structured, answer
@@ -771,14 +824,25 @@ class Service:
     def check_task(self, task_id):
         answer = self.inbox.answer_for(task_id)
         if answer:
-            structured = {"task_id": task_id, "status": "done", "answer": answer}
+            structured = {
+                "task_id": task_id,
+                "status": "succeeded",
+                "progress": 100,
+                "message": "Dude answered.",
+                "answer": answer,
+            }
             return structured, answer
         if self.inbox.find(task_id) is not None:
-            structured = {"task_id": task_id, "status": "queued"}
-            return structured, (
-                "Still queued — Dude hasn't answered %s yet. Ask again "
-                "later." % task_id
-            )
+            message = "Dude is working on it; check again in a few seconds."
+            structured = {
+                "task_id": task_id,
+                "status": "queued",
+                "progress": 0,
+                "message": message,
+                "eta_seconds": 60,
+                "queue_position": 1,
+            }
+            return structured, message
         raise ToolError(
             "No task with id %s; check the task_id from the queued result."
             % task_id
@@ -876,7 +940,7 @@ def make_handler(cfg, service):
             for key, value in (extra or {}).items():
                 self.send_header(key, value)
             self.end_headers()
-            if body:
+            if body and self.command != "HEAD":
                 self.wfile.write(body)
 
         def send_json(self, code, payload, extra=None):
@@ -933,6 +997,9 @@ def make_handler(cfg, service):
                 )
                 return
             self.send_json(404, {"error": "not found"})
+
+        def do_HEAD(self):
+            self.do_GET()
 
         def do_POST(self):
             path = urlparse(self.path).path

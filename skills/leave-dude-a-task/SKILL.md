@@ -8,6 +8,6 @@ metadata:
 
 1. Call leave_task_for_dude with `task` in the person's own words, complete enough that Dude can act on it without asking what they meant.
 
-2. Confirm to the person that it's queued for Dude, and give them the task_id from the result so they can check on it later.
+2. It returns at once with a task_id. Confirm to the person that it's queued for Dude, and give them the task_id so they can check on it later.
 
-If the call fails, tell the person why in one sentence. Don't call again unless they ask.
+If it fails, tell the person why in one sentence. Don't start again unless they ask.
