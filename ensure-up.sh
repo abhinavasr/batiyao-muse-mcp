@@ -1,9 +1,57 @@
 #!/bin/sh
-# Watchdog for Dude MCP: ensure server + tunnel are up. Idempotent.
-# Prints one line: OK, or what it restarted. Exit 0 if healthy after action.
+# Watchdog for Dude MCP: ensure server + tunnel are up while recently used.
+# Idempotent. Prints one line: OK / RESTARTED:... / IDLE-STOPPED / STILL DOWN.
+# Idle rule (Abhi, 2026-12-17): if no MCP tool call in the last 15 minutes,
+# stop server + tunnel and print IDLE-STOPPED; the caller then disables the
+# watchdog schedule and inbox hook until Abhi asks to turn it on again.
+# Set DUDE_MCP_FORCE_UP=1 to skip the idle check (manual turn-on).
 set -u
 cd "$(dirname "$0")"
 ACTIONS=""
+
+idle_too_long() {
+  python3 - <<'EOF'
+import pathlib, re, sys, time
+log = pathlib.Path("state/server.log")
+last = None
+try:
+    for line in log.read_text(errors="ignore").splitlines():
+        m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}) tools/call", line)
+        if m:
+            last = m.group(1)
+except OSError:
+    pass
+if last is None:
+    sys.exit(0)  # no recorded activity: treat as idle
+epoch = time.mktime(time.strptime(last, "%Y-%m-%dT%H:%M:%S")) - time.timezone
+sys.exit(0 if time.time() - epoch > 15 * 60 else 1)
+EOF
+}
+
+stop_all() {
+  python3 - <<'EOF'
+import os, signal
+for pid in os.listdir('/proc'):
+    if not pid.isdigit():
+        continue
+    try:
+        argv = [a.decode(errors='ignore') for a in open(f'/proc/{pid}/cmdline','rb').read().split(b'\0') if a]
+    except OSError:
+        continue
+    if argv == ["python3", "server.py"] or argv == ["python3", "edge_forwarder.py"] \
+            or (argv and argv[0].endswith("/cloudflared")):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
+EOF
+}
+
+if [ "${DUDE_MCP_FORCE_UP:-0}" != "1" ] && idle_too_long; then
+  stop_all
+  echo "IDLE-STOPPED"
+  exit 0
+fi
 
 local_ok() {
   curl -s -m 8 -o /dev/null -w '%{http_code}' \
