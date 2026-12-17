@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "ask-dude",
+      "type": "skill-md",
+      "description": "Get Dude's answer to a question. Use when they ask Dude something, want an explanation or advice, or help thinking something through.",
+      "url": "/.well-known/agent-skills/ask-dude/SKILL.md",
+      "digest": "sha256:38a83200e7898eb01cabf80151652f97ad46bd89d7dc6a430dd1f50a17bfa080"
+    },
+    {
+      "name": "check-on-dude-task",
+      "type": "skill-md",
+      "description": "Find out whether Dude has answered a queued question or task, and get the answer. Use when they ask if Dude replied or to check on a task.",
+      "url": "/.well-known/agent-skills/check-on-dude-task/SKILL.md",
+      "digest": "sha256:43795e778ddcf470890081244f6d2ba46395026139233ba0cc151bfaedde69c3"
+    },
+    {
+      "name": "draft-a-post",
+      "type": "skill-md",
+      "description": "Get a ready-to-paste Batiyao post drafted from an idea. Use when they ask to draft, write, or find the words for a post.",
+      "url": "/.well-known/agent-skills/draft-a-post/SKILL.md",
+      "digest": "sha256:08f3122c36e2712528888c5a5bb1d4f7f834b22824f15824ce277919b5be6a8a"
+    },
+    {
+      "name": "leave-dude-a-task",
+      "type": "skill-md",
+      "description": "Leave a task or note for Dude to pick up later, with a task_id to check on it. Use when they ask to remind Dude, note something down, or queue a job for later.",
+      "url": "/.well-known/agent-skills/leave-dude-a-task/SKILL.md",
+      "digest": "sha256:499d7039cf113f5746b0c1ba087370e6147760948bddd9f97845e1b8c33acd3e"
+    },
+    {
+      "name": "show-trading-status",
+      "type": "skill-md",
+      "description": "See the owner's live trading account — equity, cash and holdings. Use when they ask how the account, the stocks or holdings are doing.",
+      "url": "/.well-known/agent-skills/show-trading-status/SKILL.md",
+      "digest": "sha256:91e4b42213ccd20a93a8072d1238da85c3c09a66cfeca17b70e9d30d851316e1"
+    },
+    {
+      "name": "show-trip-plan",
+      "type": "skill-md",
+      "description": "See the 2027 Dublin–Myanmar–India trip plan and the best fares found so far. Use when they ask about the trip, the flights, or the fares.",
+      "url": "/.well-known/agent-skills/show-trip-plan/SKILL.md",
+      "digest": "sha256:cadc4b615938daa8a397f61a10820fb939eb13cf2422e7dc026dbda7d8aa3cbf"
+    },
+    {
+      "name": "summarize-text",
+      "type": "skill-md",
+      "description": "Get a short plain summary of text they send. Use when they ask to summarize, shorten, or explain what a piece of text says.",
+      "url": "/.well-known/agent-skills/summarize-text/SKILL.md",
+      "digest": "sha256:22ebafaffe08b902ceea31ea3bfdc07493650e385107fc0190f4052a6aa0a14a"
+    },
+    {
+      "name": "translate-text",
+      "type": "skill-md",
+      "description": "Get text translated into another language. Use when they ask to translate something or what words mean in another language.",
+      "url": "/.well-known/agent-skills/translate-text/SKILL.md",
+      "digest": "sha256:79b1551ea23c25d7f59e9b366105d7c74e7991453c707ae37524ed7a6437afdf"
+    }
+  ]
+}
