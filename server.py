@@ -605,12 +605,14 @@ class Inbox:
                 ahead += 1
         return ahead + 1
 
-    def answered_duplicate(self, tool, payload):
-        """Most recent answered task with identical tool+input, if any.
+    def duplicate(self, tool, payload, key_fields=None):
+        """Most recent identical task, answered or still queued.
 
-        Batiyao AI doesn't reliably poll check_dude_task, so a repeated
-        identical question should return the stored answer immediately
-        instead of queueing a fresh task the user never sees answered.
+        Batiyao AI doesn't reliably poll check_dude_task; it re-calls
+        the starting tool instead (observed: same question 5x in 40s).
+        A repeat must reuse the existing task — returning its answer
+        if ready, or the same task_id queued — never create a new one.
+        Returns (task_id, answer_entry_or_None) or None.
         """
         if not self.inbox_path.exists():
             return None
@@ -624,10 +626,25 @@ class Inbox:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if entry.get("tool") == tool and entry.get("input") == payload:
-                answer = self.answer_for(entry.get("task_id"))
-                if answer:
-                    return entry["task_id"], answer
+            if entry.get("tool") != tool:
+                continue
+            existing = entry.get("input") or {}
+            if key_fields is None:
+                match = existing == payload
+            else:
+                match = all(
+                    existing.get(k) == payload.get(k) for k in key_fields
+                )
+            if match:
+                return entry["task_id"], self.answer_entry(entry["task_id"])
+        return None
+
+    def answered_duplicate(self, tool, payload):
+        dup = self.duplicate(tool, payload)
+        if dup and dup[1]:
+            answer = dup[1].get("answer")
+            if answer:
+                return dup[0], answer
         return None
 
 
@@ -1055,17 +1072,33 @@ class Service:
         ):
             raise ToolError("Set length to short or medium, or leave it out.")
         if self.cfg["brain"]["mode"] != "llm":
-            duplicate = self.inbox.answered_duplicate(name, args)
+            duplicate = self.inbox.duplicate(name, args)
             if duplicate is not None:
-                task_id, answer = duplicate
+                task_id, entry = duplicate
+                if entry and entry.get("answer"):
+                    structured = {
+                        "task_id": task_id,
+                        "status": "succeeded",
+                        "progress": 100,
+                        "message": "Dude answered.",
+                        tool["result_field"]: entry["answer"],
+                    }
+                    return structured, entry["answer"]
+                message = (
+                    "Already queued for Dude as %s. Poll "
+                    "check_dude_task with that task_id until status "
+                    "is succeeded; the answer is in that result."
+                    % task_id
+                )
                 structured = {
                     "task_id": task_id,
-                    "status": "succeeded",
-                    "progress": 100,
-                    "message": "Dude answered.",
-                    tool["result_field"]: answer,
+                    "status": "queued",
+                    "progress": 0,
+                    "message": message,
+                    "eta_seconds": 60,
+                    "queue_position": self.inbox.queue_position(),
                 }
-                return structured, answer
+                return structured, message
             position = self.inbox.queue_position()
             task_id = self.inbox.queue(name, args)
             message = (
@@ -1136,9 +1169,55 @@ class Service:
             payload["seconds"] = seconds
         if name != "generate_image":
             payload.update(self._media_input(task_id, args))
+        kind = "video" if name == "image_to_video" else "picture"
+        duplicate = self.inbox.duplicate(
+            name,
+            payload,
+            key_fields=(
+                "prompt", "orientation", "seconds",
+                "image_id", "input_sha256",
+            ),
+        )
+        if duplicate is not None:
+            existing_id, entry = duplicate
+            # drop the just-saved copy of the input picture
+            saved = payload.get("input_image", "")
+            if saved.startswith("media/in/"):
+                try:
+                    (Path(self.cfg["state_dir"]) / saved).unlink()
+                except OSError:
+                    pass
+            if entry:
+                structured = {
+                    "task_id": existing_id,
+                    "status": "succeeded",
+                    "progress": 100,
+                    "message": "Dude answered.",
+                }
+                for field in ("image_id", "video_id", "url"):
+                    if entry.get(field):
+                        structured[field] = entry[field]
+                text = entry.get("answer") or "Done."
+                if entry.get("url"):
+                    text = text + "\n" + entry["url"]
+                return structured, text
+            message = (
+                "Already queued for Dude as %s. Poll "
+                "check_dude_task with that task_id until status is "
+                "succeeded; the %s is in that result."
+                % (existing_id, kind)
+            )
+            structured = {
+                "task_id": existing_id,
+                "status": "queued",
+                "progress": 0,
+                "message": message,
+                "eta_seconds": tool.get("eta_seconds", 60),
+                "queue_position": self.inbox.queue_position(),
+            }
+            return structured, message
         position = self.inbox.queue_position()
         self.inbox.queue(name, payload, task_id=task_id)
-        kind = "video" if name == "image_to_video" else "picture"
         message = (
             "Queued for Dude as %s. Poll check_dude_task with that "
             "task_id until status is succeeded; the %s is in that "
@@ -1187,7 +1266,10 @@ class Service:
         in_dir.mkdir(parents=True, exist_ok=True)
         filename = task_id + ext
         (in_dir / filename).write_bytes(data)
-        return {"input_image": "media/in/" + filename}
+        return {
+            "input_image": "media/in/" + filename,
+            "input_sha256": hashlib.sha256(data).hexdigest(),
+        }
 
     def check_task(self, task_id):
         entry = self.inbox.answer_entry(task_id)
