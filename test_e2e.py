@@ -121,7 +121,10 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="dude-mcp-test-"))
     state = tmp / "state"
     state.mkdir()
-    shutil.copy(BASE / "state" / "trip.json", state / "trip.json")
+    trip_src = BASE / "state" / "trip.json"
+    if not trip_src.exists():
+        trip_src = BASE / "state" / "trip.example.json"
+    shutil.copy(trip_src, state / "trip.json")
     stub = tmp / "stub_client.py"
     stub.write_text(STUB_CLIENT)
 
